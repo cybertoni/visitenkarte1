@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>3D Business Card – Pack Opening</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #11100E;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    font-family: 'Helvetica Neue', Arial, sans-serif;
+    overflow: hidden;
+  }
+  #canvas-container {
+    width: 100vw;
+    height: 100vh;
+    position: relative;
+  }
+  canvas { display: block; }
+  #instructions {
+    position: absolute;
+    bottom: 32px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: #FAFAFA;
+    font-size: 13px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    opacity: 0.5;
+    text-align: center;
+    pointer-events: none;
+    transition: opacity 0.5s;
+  }
+  #instructions.hidden { opacity: 0; }
+  #cta-button {
+    position: absolute;
+    bottom: 80px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #FF5555;
+    color: #FAFAFA;
+    border: none;
+    padding: 14px 36px;
+    font-size: 13px;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    cursor: pointer;
+    border-radius: 2px;
+    transition: background 0.2s, transform 0.2s;
+    font-family: inherit;
+  }
+  #cta-button:hover { background: #ff3333; transform: translateX(-50%) translateY(-2px); }
+  #cta-button.hidden { display: none; }
+  #hint {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    color: #FAFAFA;
+    font-size: 12px;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    opacity: 0;
+    text-align: center;
+    pointer-events: none;
+    transition: opacity 0.8s;
+  }
+  #hint.visible { opacity: 0.4; }
+</style>
+</head>
+<body>
+<div id="canvas-container">
+  <canvas id="scene"></canvas>
+  <button id="cta-button">Pack öffnen</button>
+  <div id="instructions">Ziehe die Karte, um sie zu drehen</div>
+  <div id="hint">Drag to rotate</div>
+</div>
+
+<script type="module">
+import * as THREE from 'https://esm.sh/three@0.163.0';
+import { gsap } from 'https://esm.sh/gsap@3.12.5';
+
+const W = window.innerWidth, H = window.innerHeight;
+const canvas = document.getElementById('scene');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+renderer.setSize(W, H);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.2;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#11100E');
+scene.fog = new THREE.FogExp2('#11100E', 0.18);
+
+const camera = new THREE.PerspectiveCamera(45, W / H, 0.1, 100);
+camera.position.set(0, 0, 5.5);
+
+// ── Lights ──────────────────────────────────────────────────────────────────
+const ambient = new THREE.AmbientLight('#ffffff', 0.3);
+scene.add(ambient);
+
+const keyLight = new THREE.DirectionalLight('#ffffff', 2.5);
+keyLight.position.set(3, 4, 4);
+keyLight.castShadow = true;
+scene.add(keyLight);
+
+const fillLight = new THREE.PointLight('#1F0062', 3, 8);
+fillLight.position.set(-3, -1, 2);
+scene.add(fillLight);
+
+const rimLight = new THREE.PointLight('#FF5555', 1.5, 6);
+rimLight.position.set(0, 3, -2);
+scene.add(rimLight);
+
+const groundLight = new THREE.PointLight('#FF5555', 0.8, 5);
+groundLight.position.set(0, -3, 1);
+scene.add(groundLight);
+
+// ── Textures ─────────────────────────────────────────────────────────────────
+function makeGradientTexture(colors, width = 512, height = 512, direction = 'horizontal') {
+  const cvs = document.createElement('canvas');
+  cvs.width = width; cvs.height = height;
+  const ctx = cvs.getContext('2d');
+  const grad = direction === 'horizontal'
+    ? ctx.createLinearGradient(0, 0, width, 0)
+    : ctx.createLinearGradient(0, 0, 0, height);
+  colors.forEach(([stop, color]) => grad.addColorStop(stop, color));
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, width, height);
+  return new THREE.CanvasTexture(cvs);
+}
+
+// Pack front texture
+function makePackFrontTexture() {
+  const cvs = document.createElement('canvas');
+  cvs.width = 512; cvs.height = 768;
+  const ctx = cvs.getContext('2d');
+
+  // Deep background gradient
+  const bg = ctx.createLinearGradient(0, 0, 512, 768);
+  bg.addColorStop(0, '#1F0062');
+  bg.addColorStop(0.5, '#0d0035');
+  bg.addColorStop(1, '#11100E');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 512, 768);
+
+  // Foil shimmer bands
+  for (let i = 0; i < 8; i++) {
+    const g = ctx.createLinearGradient(0, i * 96, 512, (i + 1) * 96);
+    g.addColorStop(0, 'rgba(255,255,255,0.0)');
+    g.addColorStop(0.4, 'rgba(255,255,255,0.04)');
+    g.addColorStop(0.6, 'rgba(180,130,255,0.08)');
+    g.addColorStop(1, 'rgba(255,255,255,0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, i * 96, 512, 96);
+  }
+
+  // Diagonal foil stripe
+  ctx.save();
+  ctx.globalAlpha = 0.15;
+  const stripe = ctx.createLinearGradient(0, 0, 512, 768);
+  stripe.addColorStop(0, 'transparent');
+  stripe.addColorStop(0.45, 'rgba(255,85,85,0.3)');
+  stripe.addColorStop(0.55, 'rgba(255,255,255,0.5)');
+  stripe.addColorStop(1, 'transparent');
+  ctx.fillStyle = stripe;
+  ctx.beginPath();
+  ctx.moveTo(100, 0); ctx.lineTo(512, 0); ctx.lineTo(400, 768); ctx.lineTo(0, 768);
+  ctx.fill();
+  ctx.restore();
+
+  // Top red band
+  ctx.fillStyle = '#FF5555';
+  ctx.fillRect(0, 0, 512, 48);
+
+  // White text on red band
+  ctx.fillStyle = '#FAFAFA';
+  ctx.font = 'bold 18px Helvetica Neue, Arial';
+  ctx.letterSpacing = '4px';
+  ctx.textAlign = 'center';
+  ctx.fillText('EDITION NO.1', 256, 32);
+
+  // Main title area
+  ctx.fillStyle = '#FAFAFA';
+  ctx.font = 'bold 56px Helvetica Neue, Arial';
+  ctx.textAlign = 'center';
+  ctx.fillText('DESIGN', 256, 200);
+  ctx.font = '300 36px Helvetica Neue, Arial';
+  ctx.fillText('SERIES', 256, 248);
+
+  // Decorative line
+  ctx.strokeStyle = '#FF5555';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(80, 270); ctx.lineTo(432, 270);
+  ctx.stroke();
+
+  // Abstract shape (stylized card silhouette)
+  ctx.save();
+  ctx.globalAlpha = 0.12;
+  ctx.fillStyle = '#FAFAFA';
+  const cx = 256, cy = 480, cw = 200, ch = 130;
+  roundRect(ctx, cx - cw/2, cy - ch/2, cw, ch, 8);
+  ctx.fill();
+  ctx.restore();
+
+  // Bottom text
+  ctx.fillStyle = 'rgba(250,250,250,0.4)';
+  ctx.font = '13px Helvetica Neue, Arial';
+  ctx.textAlign = 'center';
+  ctx.fillText('1 HOLOGRAPHIC CARD INSIDE', 256, 700);
+  ctx.fillText('CONTAINS SPECIAL EDITION', 256, 722);
+
+  // Foil shimmer overlay
+  const foil = ctx.createLinearGradient(0, 0, 512, 768);
+  foil.addColorStop(0, 'rgba(31,0,98,0.0)');
+  foil.addColorStop(0.3, 'rgba(255,85,85,0.05)');
+  foil.addColorStop(0.7, 'rgba(180,130,255,0.08)');
+  foil.addColorStop(1, 'rgba(31,0,98,0.0)');
+  ctx.fillStyle = foil;
+  ctx.fillRect(0, 0, 512, 768);
+
+  return new THREE.CanvasTexture(cvs);
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.arcTo(x + w, y, x + w, y + r, r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+  ctx.lineTo(x + r, y + h);
+  ctx.arcTo(x, y + h, x, y + h - r, r);
+  ctx.lineTo(x, y + r);
+  ctx.arcTo(x, y, x + r, y, r);
+  ctx.closePath();
+}
+
+// Pack back texture
+function makePackBackTexture() {
+  const cvs = document.createElement('canvas');
+  cvs.width = 512; cvs.height = 768;
+  const ctx = cvs.getContext('2d');
+  const bg = ctx.createLinearGradient(0, 0, 0, 768);
+  bg.addColorStop(0, '#11100E');
+  bg.addColorStop(1, '#1F0062');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 512, 768);
+
+  // Grid pattern
+  ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x < 512; x += 32) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 768); ctx.stroke(); }
+  for (let y = 0; y < 768; y += 32) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(512, y); ctx.stroke(); }
+
+  ctx.fillStyle = 'rgba(250,250,250,0.15)';
+  ctx.font = '14px Helvetica Neue, Arial';
+  ctx.textAlign = 'center';
+  ctx.fillText('DESIGN SERIES · EDITION NO.1', 256, 400);
+
+  return new THREE.CanvasTexture(cvs);
+}
+
+// Business card front texture
+function makeCardFrontTexture() {
+  const cvs = document.createElement('canvas');
+  cvs.width = 1024; cvs.height = 576;
+  const ctx = cvs.getContext('2d');
+
+  // Background
+  ctx.fillStyle = '#FAFAFA';
+  ctx.fillRect(0, 0, 1024, 576);
+
+  // Left accent bar
+  ctx.fillStyle = '#FF5555';
+  ctx.fillRect(0, 0, 8, 576);
+
+  // Subtle grid
+  ctx.strokeStyle = 'rgba(17,16,14,0.04)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x < 1024; x += 48) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 576); ctx.stroke(); }
+  for (let y = 0; y < 576; y += 48) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(1024, y); ctx.stroke(); }
+
+  // Name
+  ctx.fillStyle = '#11100E';
+  ctx.font = 'bold 72px Helvetica Neue, Arial';
+  ctx.textAlign = 'left';
+  ctx.fillText('MAX MUSTERMANN', 80, 220);
+
+  // Divider
+  ctx.fillStyle = '#FF5555';
+  ctx.fillRect(80, 240, 180, 3);
+
+  // Title
+  ctx.fillStyle = '#11100E';
+  ctx.font = '300 28px Helvetica Neue, Arial';
+  ctx.fillText('Strategic Designer', 80, 300);
+
+  // Contact
+  ctx.fillStyle = 'rgba(17,16,14,0.45)';
+  ctx.font = '22px Helvetica Neue, Arial';
+  ctx.fillText('max.mustermann@studio.de', 80, 390);
+  ctx.fillText('www.studio-mustermann.de', 80, 428);
+
+  // Small logo mark top right
+  ctx.fillStyle = '#1F0062';
+  ctx.font = 'bold 18px Helvetica Neue, Arial';
+  ctx.textAlign = 'right';
+  ctx.letterSpacing = '6px';
+  ctx.fillText('STUDIO', 944, 80);
+
+  return new THREE.CanvasTexture(cvs);
+}
+
+// Business card back texture
+function makeCardBackTexture() {
+  const cvs = document.createElement('canvas');
+  cvs.width = 1024; cvs.height = 576;
+  const ctx = cvs.getContext('2d');
+
+  const bg = ctx.createLinearGradient(0, 0, 1024, 576);
+  bg.addColorStop(0, '#1F0062');
+  bg.addColorStop(1, '#11100E');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 1024, 576);
+
+  // Foil effect
+  const foil = ctx.createRadialGradient(512, 288, 50, 512, 288, 500);
+  foil.addColorStop(0, 'rgba(255,85,85,0.15)');
+  foil.addColorStop(0.5, 'rgba(180,130,255,0.08)');
+  foil.addColorStop(1, 'rgba(31,0,98,0.0)');
+  ctx.fillStyle = foil;
+  ctx.fillRect(0, 0, 1024, 576);
+
+  // Centered monogram
+  ctx.fillStyle = 'rgba(250,250,250,0.9)';
+  ctx.font = 'bold 120px Helvetica Neue, Arial';
+  ctx.textAlign = 'center';
+  ctx.fillText('MM', 512, 340);
+
+  ctx.fillStyle = '#FF5555';
+  ctx.fillRect(380, 370, 264, 3);
+
+  ctx.fillStyle = 'rgba(250,250,250,0.4)';
+  ctx.font = '18px Helvetica Neue, Arial';
+  ctx.letterSpacing = '8px';
+  ctx.fillText('STRATEGIC DESIGN', 512, 430);
+
+  return new THREE.CanvasTexture(cvs);
+}
+
+// ── Foil / holographic envmap ────────────────────────────────────────────────
+function makeFoilEnvMap() {
+  const size = 256;
+  const cvs = document.createElement('canvas');
+  cvs.width = size; cvs.height = size;
+  const ctx = cvs.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, size, size);
+  g.addColorStop(0, '#FF5555');
+  g.addColorStop(0.25, '#1F0062');
+  g.addColorStop(0.5, '#FAFAFA');
+  g.addColorStop(0.75, '#FF5555');
+  g.addColorStop(1, '#1F0062');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(cvs);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  return tex;
+}
+
+const foilEnv = makeFoilEnvMap();
+const packFrontTex = makePackFrontTexture();
+const packBackTex = makePackBackTexture();
+const cardFrontTex = makeCardFrontTexture();
+const cardBackTex = makeCardBackTexture();
+
+// ── Pack geometry ────────────────────────────────────────────────────────────
+const packW = 1.6, packH = 2.4, packD = 0.12;
+const packGeo = new THREE.BoxGeometry(packW, packH, packD, 1, 1, 1);
+
+// UV mapping fix: assign different materials per face
+const packMats = [
+  new THREE.MeshStandardMaterial({ color: '#1F0062', roughness: 0.3, metalness: 0.7, envMap: foilEnv, envMapIntensity: 0.4 }), // right
+  new THREE.MeshStandardMaterial({ color: '#1F0062', roughness: 0.3, metalness: 0.7, envMap: foilEnv, envMapIntensity: 0.4 }), // left
+  new THREE.MeshStandardMaterial({ color: '#11100E', roughness: 0.4, metalness: 0.5 }), // top
+  new THREE.MeshStandardMaterial({ color: '#11100E', roughness: 0.4, metalness: 0.5 }), // bottom
+  new THREE.MeshPhysicalMaterial({  // front
+    map: packFrontTex,
+    roughness: 0.12,
+    metalness: 0.0,
+    envMap: foilEnv,
+    envMapIntensity: 0.6,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
+    reflectivity: 0.9,
+  }),
+  new THREE.MeshStandardMaterial({ // back
+    map: packBackTex,
+    roughness: 0.2,
+    metalness: 0.3,
+    envMap: foilEnv,
+    envMapIntensity: 0.3,
+  }),
+];
+
+const pack = new THREE.Mesh(packGeo, packMats);
+pack.castShadow = true;
+scene.add(pack);
+
+// Pack tear halves (initially hidden)
+const packTopGeo = new THREE.BoxGeometry(packW, packH * 0.35, packD);
+const packBottomGeo = new THREE.BoxGeometry(packW, packH * 0.65, packD);
+
+const foilMatTop = new THREE.MeshPhysicalMaterial({
+  map: packFrontTex,
+  roughness: 0.1,
+  metalness: 0.0,
+  envMap: foilEnv,
+  envMapIntensity: 0.7,
+  clearcoat: 1.0,
+  clearcoatRoughness: 0.06,
+  side: THREE.DoubleSide,
+});
+const foilMatBottom = foilMatTop.clone();
+
+const packTop = new THREE.Mesh(packTopGeo, [
+  packMats[0], packMats[1], packMats[2], packMats[3],
+  foilMatTop, packMats[5]
+]);
+packTop.position.y = packH * 0.5 - packH * 0.35 * 0.5;
+packTop.visible = false;
+scene.add(packTop);
+
+const packBottom = new THREE.Mesh(packBottomGeo, [
+  packMats[0], packMats[1], packMats[2], packMats[3],
+  foilMatBottom, packMats[5]
+]);
+packBottom.position.y = -packH * 0.5 + packH * 0.65 * 0.5;
+packBottom.visible = false;
+scene.add(packBottom);
+
+// ── Business card ─────────────────────────────────────────────────────────────
+const cardW = 2.5, cardH = 1.4, cardD = 0.012;
+const cardGeo = new THREE.BoxGeometry(cardW, cardH, cardD);
+
+const cardMats = [
+  new THREE.MeshStandardMaterial({ color: '#e0ddd8', roughness: 0.5, metalness: 0.0 }),
+  new THREE.MeshStandardMaterial({ color: '#e0ddd8', roughness: 0.5, metalness: 0.0 }),
+  new THREE.MeshStandardMaterial({ color: '#e0ddd8', roughness: 0.5, metalness: 0.0 }),
+  new THREE.MeshStandardMaterial({ color: '#e0ddd8', roughness: 0.5, metalness: 0.0 }),
+  new THREE.MeshPhysicalMaterial({
+    map: cardFrontTex,
+    roughness: 0.15,
+    metalness: 0.0,
+    clearcoat: 0.8,
+    clearcoatRoughness: 0.1,
+    envMap: foilEnv,
+    envMapIntensity: 0.3,
+  }),
+  new THREE.MeshPhysicalMaterial({
+    map: cardBackTex,
+    roughness: 0.08,
+    metalness: 0.1,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    envMap: foilEnv,
+    envMapIntensity: 0.6,
+  }),
+];
+
+const card = new THREE.Mesh(cardGeo, cardMats);
+card.visible = false;
+scene.add(card);
+
+// ── Particle system (sparks on tear) ─────────────────────────────────────────
+const particleCount = 80;
+const particleGeo = new THREE.BufferGeometry();
+const positions = new Float32Array(particleCount * 3);
+const velocities = [];
+for (let i = 0; i < particleCount; i++) {
+  positions[i * 3] = (Math.random() - 0.5) * packW;
+  positions[i * 3 + 1] = packH * 0.15 + (Math.random() - 0.5) * 0.2;
+  positions[i * 3 + 2] = packD + 0.05;
+  velocities.push({
+    vx: (Math.random() - 0.5) * 0.06,
+    vy: Math.random() * 0.06 + 0.01,
+    vz: Math.random() * 0.04,
+    life: 1.0,
+    decay: 0.015 + Math.random() * 0.015
+  });
+}
+particleGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+const particleMat = new THREE.PointsMaterial({
+  color: '#FF5555', size: 0.04,
+  transparent: true, opacity: 0.0,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+});
+const particles = new THREE.Points(particleGeo, particleMat);
+particles.visible = false;
+scene.add(particles);
+
+// ── Ambient particle field ───────────────────────────────────────────────────
+const ambientParticleCount = 120;
+const ambGeo = new THREE.BufferGeometry();
+const ambPos = new Float32Array(ambientParticleCount * 3);
+for (let i = 0; i < ambientParticleCount; i++) {
+  ambPos[i * 3] = (Math.random() - 0.5) * 10;
+  ambPos[i * 3 + 1] = (Math.random() - 0.5) * 10;
+  ambPos[i * 3 + 2] = (Math.random() - 0.5) * 5 - 2;
+}
+ambGeo.setAttribute('position', new THREE.BufferAttribute(ambPos, 3));
+const ambMat = new THREE.PointsMaterial({
+  color: '#1F0062', size: 0.025,
+  transparent: true, opacity: 0.6,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+});
+const ambParticles = new THREE.Points(ambGeo, ambMat);
+scene.add(ambParticles);
+
+// ── State machine ────────────────────────────────────────────────────────────
+let state = 'idle'; // idle | opening | card | dragging
+let isDragging = false;
+let prevMouse = { x: 0, y: 0 };
+let cardRotX = 0, cardRotY = 0;
+let targetRotX = 0, targetRotY = 0;
+let autoRotate = true;
+let autoRotateTime = 0;
+
+const btn = document.getElementById('cta-button');
+const instructions = document.getElementById('instructions');
+const hint = document.getElementById('hint');
+
+// Idle float animation
+gsap.to(pack.position, { y: 0.08, duration: 2.2, ease: 'sine.inOut', yoyo: true, repeat: -1 });
+gsap.to(pack.rotation, { y: 0.12, duration: 3.5, ease: 'sine.inOut', yoyo: true, repeat: -1 });
+
+// Subtle initial scale pulse
+gsap.from(pack.scale, { x: 0, y: 0, z: 0, duration: 1.2, ease: 'back.out(1.5)', delay: 0.3 });
+
+btn.addEventListener('click', startOpening);
+
+function startOpening() {
+  if (state !== 'idle') return;
+  state = 'opening';
+  btn.classList.add('hidden');
+  hint.classList.remove('visible');
+
+  // Stop float
+  gsap.killTweensOf(pack.position);
+  gsap.killTweensOf(pack.rotation);
+
+  const tl = gsap.timeline({ onComplete: showCard });
+
+  // 1. Center and face us
+  tl.to(pack.rotation, { y: 0, x: 0, duration: 0.5, ease: 'power2.inOut' });
+  tl.to(pack.position, { y: 0, z: 0, duration: 0.5, ease: 'power2.inOut' }, '<');
+
+  // 2. Slight shake / buildup
+  tl.to(pack.rotation, { z: 0.05, duration: 0.08, ease: 'power2.in', yoyo: true, repeat: 5 });
+
+  // 3. Swap to halves
+  tl.call(() => {
+    pack.visible = false;
+    packTop.visible = true;
+    packBottom.visible = true;
+    packTop.position.set(0, packH * 0.5 - packH * 0.35 * 0.5, 0);
+    packBottom.position.set(0, -packH * 0.5 + packH * 0.65 * 0.5, 0);
+    packTop.rotation.set(0, 0, 0);
+    packBottom.rotation.set(0, 0, 0);
+
+    // Particles
+    particles.visible = true;
+    particleMat.opacity = 1.0;
+    // Reset particle positions
+    const pos = particleGeo.attributes.position.array;
+    for (let i = 0; i < particleCount; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * packW;
+      pos[i * 3 + 1] = packH * 0.15;
+      pos[i * 3 + 2] = packD + 0.05;
+      velocities[i].life = 1.0;
+    }
+    particleGeo.attributes.position.needsUpdate = true;
+  });
+
+  // 4. Tear apart
+  tl.to(packTop.position, { y: packH * 0.5 - packH * 0.35 * 0.5 + 1.2, x: -0.3, z: 0.2, duration: 0.7, ease: 'power3.out' });
+  tl.to(packTop.rotation, { z: -0.4, x: 0.3, duration: 0.7, ease: 'power3.out' }, '<');
+  tl.to(packBottom.position, { y: -packH * 0.5 + packH * 0.65 * 0.5 - 0.5, x: 0.2, duration: 0.7, ease: 'power3.out' }, '<');
+  tl.to(packBottom.rotation, { z: 0.2, duration: 0.7, ease: 'power3.out' }, '<');
+
+  // 5. Fade out halves
+  tl.to([packTop, packBottom].map(m => m.material instanceof Array ? m.material.map(mat => mat) : [m.material]).flat(), {
+    opacity: 0, duration: 0.4, ease: 'power2.in',
+    onUpdate: () => {
+      [packTop, packBottom].forEach(mesh => {
+        if (Array.isArray(mesh.material)) {
+          mesh.material.forEach(m => { if (m.transparent !== undefined) m.transparent = true; });
+        }
+      });
+    }
+  }, '+=0.1');
+}
+
+function showCard() {
+  state = 'card';
+  packTop.visible = false;
+  packBottom.visible = false;
+
+  card.visible = true;
+  card.position.set(0, 0, 0);
+  card.rotation.set(0, 0, 0);
+  card.scale.set(0, 0, 0);
+
+  gsap.to(card.scale, {
+    x: 1, y: 1, z: 1,
+    duration: 0.8,
+    ease: 'back.out(1.8)',
+    onComplete: () => {
+      instructions.style.opacity = '0.5';
+      instructions.classList.remove('hidden');
+      autoRotate = true;
+      autoRotateTime = 0;
+    }
+  });
+
+  // Flash light
+  gsap.to(keyLight, { intensity: 5, duration: 0.15, yoyo: true, repeat: 1 });
+}
+
+// ── Drag interaction on card ──────────────────────────────────────────────────
+const canvasEl = renderer.domElement;
+
+function onPointerDown(e) {
+  if (state !== 'card') return;
+  isDragging = true;
+  autoRotate = false;
+  prevMouse = getEventPos(e);
+  instructions.classList.add('hidden');
+}
+
+function onPointerMove(e) {
+  if (!isDragging || state !== 'card') return;
+  const pos = getEventPos(e);
+  const dx = pos.x - prevMouse.x;
+  const dy = pos.y - prevMouse.y;
+  targetRotY += dx * 0.012;
+  targetRotX += dy * 0.008;
+  targetRotX = Math.max(-Math.PI * 0.4, Math.min(Math.PI * 0.4, targetRotX));
+  prevMouse = pos;
+}
+
+function onPointerUp() {
+  isDragging = false;
+  // Resume auto-rotate after 2s
+  setTimeout(() => { if (state === 'card') autoRotate = true; }, 2000);
+}
+
+function getEventPos(e) {
+  if (e.touches) return { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  return { x: e.clientX, y: e.clientY };
+}
+
+canvasEl.addEventListener('mousedown', onPointerDown);
+canvasEl.addEventListener('mousemove', onPointerMove);
+canvasEl.addEventListener('mouseup', onPointerUp);
+canvasEl.addEventListener('touchstart', onPointerDown, { passive: true });
+canvasEl.addEventListener('touchmove', onPointerMove, { passive: true });
+canvasEl.addEventListener('touchend', onPointerUp);
+
+// ── Render loop ───────────────────────────────────────────────────────────────
+const clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const delta = clock.getDelta();
+  const elapsed = clock.getElapsedTime();
+
+  // Ambient particles drift
+  ambParticles.rotation.y += 0.0005;
+
+  // Dynamic fill light pulse
+  fillLight.intensity = 2.5 + Math.sin(elapsed * 1.3) * 0.5;
+  rimLight.intensity = 1.2 + Math.sin(elapsed * 0.8 + 1) * 0.3;
+
+  // Particle system update
+  if (particles.visible) {
+    const pos = particleGeo.attributes.position.array;
+    let allDead = true;
+    for (let i = 0; i < particleCount; i++) {
+      const v = velocities[i];
+      if (v.life > 0) {
+        allDead = false;
+        pos[i * 3] += v.vx;
+        pos[i * 3 + 1] += v.vy;
+        pos[i * 3 + 2] += v.vz;
+        v.vy -= 0.001; // gravity
+        v.life -= v.decay;
+      }
+    }
+    particleGeo.attributes.position.needsUpdate = true;
+    if (allDead) { particles.visible = false; }
+  }
+
+  // Card rotation
+  if (state === 'card') {
+    if (autoRotate) {
+      autoRotateTime += delta;
+      targetRotY = Math.sin(autoRotateTime * 0.5) * 0.6;
+      targetRotX = Math.sin(autoRotateTime * 0.3) * 0.1;
+    }
+    cardRotX += (targetRotX - cardRotX) * 0.08;
+    cardRotY += (targetRotY - cardRotY) * 0.08;
+    card.rotation.x = cardRotX;
+    card.rotation.y = cardRotY;
+
+    // Subtle foil env rotation
+    foilEnv.rotation = elapsed * 0.3;
+    foilEnv.needsUpdate = true;
+  }
+
+  renderer.render(scene, camera);
+}
+animate();
+
+// ── Resize ────────────────────────────────────────────────────────────────────
+window.addEventListener('resize', () => {
+  const w = window.innerWidth, h = window.innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+});
+</script>
+</body>
+</html>
